@@ -47,8 +47,17 @@ Logging with severity:
   cause, then resend the event from the provider dashboard (the handler is
   idempotent by charge ID) or refund the payer. A log-based alert on this
   message is an operations setting for the owner;
-- a `refunded` event logs at WARNING and leaves eligibility unchanged. Whether a
-  refund should revoke paid eligibility is an open product decision;
+- a `refunded` event for the full price (founder rule 2026-11-14, storage
+  approval 2026-11-29) revokes paid verification: `eligible=false` on
+  `verification/{uid}` with `revokedAt` and `revokedRefundRef`, logged as
+  `full refund, paid verification revoked` at WARNING. A refund created before
+  the current grant (an earlier payment), a redelivery, or a user with nothing
+  to revoke logs `nothing to revoke` at INFO. A partial refund logs at WARNING
+  and changes nothing; a refund that fails a check logs `refund not applied` at
+  ERROR. Known limit: a charge refunded in parts that add up to the price is
+  not revoked, because each event carries one refund's amount. To revoke such
+  a user, refund the remainder or resend the last refund once the host reports
+  the charge's cumulative total;
 - a `failed` event logs at INFO; an unknown kind logs at WARNING.
 
 Logs carry the provider charge and refund references, never user identifiers.

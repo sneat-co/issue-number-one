@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sneat-co/paymentus/backend/payrail"
 	"github.com/strongo/logus"
@@ -45,12 +46,14 @@ func (p *idempotentProvider) CreateCharge(_ context.Context, request payrail.Cha
 func (*idempotentProvider) RefundCharge(context.Context, string, int64) error { return nil }
 
 type idempotentMarker struct {
-	mu        sync.Mutex
-	grants    map[string]string
-	calls     int
-	paid      bool
-	revokes   []string // refund refs passed to RevokePaid, in order
-	revokeErr error
+	mu          sync.Mutex
+	grants      map[string]string
+	calls       int
+	paid        bool
+	revokes     []string    // refund refs passed to RevokePaid, in order
+	refundTimes []time.Time // refund times passed to RevokePaid, in order
+	revoked     bool        // the first RevokePaid revokes, later ones are no-ops
+	revokeErr   error
 }
 
 func (m *idempotentMarker) HasPaid(context.Context, string) (bool, error) { return m.paid, nil }
@@ -69,17 +72,20 @@ func (m *idempotentMarker) MarkPaid(_ context.Context, uid, chargeID string) err
 	return nil
 }
 
-func (m *idempotentMarker) RevokePaid(_ context.Context, uid, refundRef string) error {
+func (m *idempotentMarker) RevokePaid(_ context.Context, uid, refundRef string, refundAt time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.revokeErr != nil {
-		return m.revokeErr
+		return false, m.revokeErr
 	}
 	if uid != testPayerUID {
-		return errors.New("revoke for an unexpected user")
+		return false, errors.New("revoke for an unexpected user")
 	}
 	m.revokes = append(m.revokes, refundRef)
-	return nil
+	m.refundTimes = append(m.refundTimes, refundAt)
+	revoked := !m.revoked
+	m.revoked = true
+	return revoked, nil
 }
 
 func newTestService(t *testing.T, identity Identity, provider payrail.PaymentProvider, marker EligibilityStore) *Service {
@@ -280,14 +286,14 @@ func TestSettlementInvalidPaidIsAcknowledgedAndLoggedAtErrorViaLogus(t *testing.
 	}
 }
 
-// A refund is a terminal provider fact the consumer cannot change by retrying.
-// The product has not decided whether a refund revokes paid eligibility, so the
-// handler acknowledges it, leaves eligibility exactly as it was, and records it.
+// refundEvent is a verified refund of the paid test charge, with the
+// provider's own event time.
 func refundEvent(amount int64) payrail.SettlementEvent {
 	refund := paidEvent()
 	refund.Kind = payrail.SettlementRefunded
 	refund.RefundRef = "re_1"
 	refund.Amount = amount
+	refund.Metadata[metadataSettledAt] = "1700000000"
 	return refund
 }
 
@@ -314,13 +320,40 @@ func TestSettlementFullRefundRevokesPaidVerification(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("entries=%v", entries)
 	}
-	for _, entry := range entries {
-		if entry.severity != logus.SeverityWarning || !strings.Contains(entry.message, msgRefundRevoked) ||
+	for i, want := range []struct {
+		severity logus.Severity
+		message  string
+	}{{logus.SeverityWarning, msgRefundRevoked}, {logus.SeverityInfo, msgRefundNothingToRevoke}} {
+		entry := entries[i]
+		if entry.severity != want.severity || !strings.Contains(entry.message, want.message) ||
 			!strings.Contains(entry.message, `kind="refunded"`) || !strings.Contains(entry.message, `chargeRef="ch_1"`) || !strings.Contains(entry.message, `refundRef="re_1"`) {
-			t.Fatalf("entry=%v", entry)
+			t.Fatalf("entry %d=%v", i, entry)
 		}
 	}
 	assertNoUserIdentifiers(t, entries, refund)
+	if !marker.refundTimes[0].Equal(time.Unix(1700000000, 0)) {
+		t.Fatalf("refund time passed to the store = %v", marker.refundTimes[0])
+	}
+}
+
+// Without a usable provider time the refund is taken as current (zero time).
+func TestSettlementRefundWithoutProviderTimeIsCurrent(t *testing.T) {
+	for _, value := range []string{"", "not-a-number", "0", "-5"} {
+		marker := &idempotentMarker{}
+		s := newTestService(t, fixedIdentity{uid: "u"}, &payrail.MockProvider{}, marker)
+		refund := refundEvent(AmountMinorUnits)
+		if value == "" {
+			delete(refund.Metadata, metadataSettledAt)
+		} else {
+			refund.Metadata[metadataSettledAt] = value
+		}
+		if err := s.SettlementHandler()(context.Background(), refund); err != nil {
+			t.Fatal(err)
+		}
+		if len(marker.refundTimes) != 1 || !marker.refundTimes[0].IsZero() {
+			t.Fatalf("sneatSettledAt=%q: refund time = %v, want zero", value, marker.refundTimes)
+		}
+	}
 }
 
 // A refund larger than the price (never expected) still counts as full.

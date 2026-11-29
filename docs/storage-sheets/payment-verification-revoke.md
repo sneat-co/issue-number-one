@@ -1,6 +1,6 @@
 # Storage sheet: revoke paid verification on a full refund
 
-Date: 2026-11-15. **Approved by the founder, 2026-11-29: option A, with the three recommendations below (any full refund revokes, no backfill, phone verification untouched). Not built yet.**
+Date: 2026-11-15. **Approved by the founder, 2026-11-29: option A, with the three recommendations below (any full refund revokes, no backfill, phone verification untouched). Built in backend/payments and backend/publicqa (#67). A refund created before the current grant (provider time before `verifiedAt`) is about an earlier payment and revokes nothing.**
 
 **The rule.** A full refund cancels the service; a partial refund is goodwill and the service stays (founder, 2026-11-14). Today IssueNumber.one cannot cancel it. A `refunded` event is logged, and paid verification stays ([service.go `SettlementHandler`](../../backend/payments/service.go)). The eligibility store offers only `HasPaid` and `MarkPaid`.
 

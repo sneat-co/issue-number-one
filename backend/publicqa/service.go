@@ -170,15 +170,20 @@ func (s *Service) MarkPaid(ctx context.Context, uid, chargeID string) error {
 	})
 }
 
-// RevokePaid withdraws paid verification after a full refund. The payment
-// receipt stays, so a redelivered paid event for the same charge cannot grant
-// again; a new payment grants through MarkPaid. It is idempotent: a user with
-// no paid verification, or one already revoked, is left as is.
-func (s *Service) RevokePaid(ctx context.Context, uid, refundRef string) error {
+// RevokePaid withdraws paid verification after a full refund and reports
+// whether it did. The payment receipt stays, so a redelivered paid event for
+// the same charge cannot grant again; a new payment grants through MarkPaid.
+// It leaves the record as is when the user has no paid verification, when it
+// is already revoked, and when the refund was created before the current
+// grant (refundAt before verifiedAt, at whole seconds: the provider's time has
+// one-second precision), since it then reverses an earlier payment. A zero
+// refundAt is taken as current.
+func (s *Service) RevokePaid(ctx context.Context, uid, refundRef string, refundAt time.Time) (revoked bool, err error) {
 	if uid == "" {
-		return fmt.Errorf("%w: uid required", ErrValidation)
+		return false, fmt.Errorf("%w: uid required", ErrValidation)
 	}
-	return s.db.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+	err = s.db.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		revoked = false
 		ref := s.root().Collection("verification").Doc(uid)
 		d, e := tx.Get(ref)
 		if isNotFound(e) {
@@ -191,13 +196,15 @@ func (s *Service) RevokePaid(ctx context.Context, uid, refundRef string) error {
 		if e = d.DataTo(&v); e != nil {
 			return e
 		}
-		if !v.Eligible {
+		if !v.Eligible || !refundAt.IsZero() && refundAt.Before(v.VerifiedAt.Truncate(time.Second)) {
 			return nil
 		}
 		now := s.now().UTC()
 		v.Eligible, v.RevokedAt, v.RevokedRefundRef = false, &now, refundRef
+		revoked = true
 		return tx.Set(ref, v)
 	})
+	return revoked, err
 }
 
 func readPublished[T any](ctx context.Context, c *firestore.CollectionRef, dst *[]T) error {

@@ -488,15 +488,11 @@ func TestRevokePaidWithdrawsAndANewPaymentRestores(t *testing.T) {
 		}
 		return v
 	}
-	if e := s.RevokePaid(ctx, "never-paid", "re_0"); e != nil {
-		t.Fatalf("revoke without paid verification: %v", e)
-	}
+	revokeOK(t, s, "never-paid", "re_0", time.Time{}, false)
 	if e := s.MarkPaid(ctx, "paid", "charge-1"); e != nil {
 		t.Fatal(e)
 	}
-	if e := s.RevokePaid(ctx, "paid", "re_1"); e != nil {
-		t.Fatal(e)
-	}
+	revokeOK(t, s, "paid", "re_1", s.now(), true)
 	v := read()
 	if v.Eligible || v.ChargeID != "charge-1" || v.RevokedAt == nil || !v.RevokedAt.Equal(s.now()) || v.RevokedRefundRef != "re_1" {
 		t.Fatalf("after revoke: %+v", v)
@@ -505,9 +501,7 @@ func TestRevokePaidWithdrawsAndANewPaymentRestores(t *testing.T) {
 		t.Fatalf("HasPaid after revoke = %v, %v", paid, e)
 	}
 	// A redelivered refund keeps the first revocation.
-	if e := s.RevokePaid(ctx, "paid", "re_2"); e != nil {
-		t.Fatal(e)
-	}
+	revokeOK(t, s, "paid", "re_2", s.now(), false)
 	if v = read(); v.RevokedRefundRef != "re_1" {
 		t.Fatalf("second revoke overwrote the first: %+v", v)
 	}
@@ -525,17 +519,40 @@ func TestRevokePaidWithdrawsAndANewPaymentRestores(t *testing.T) {
 	if v = read(); !v.Eligible || v.ChargeID != "charge-2" || v.RevokedAt != nil || v.RevokedRefundRef != "" {
 		t.Fatalf("after a new payment: %+v", v)
 	}
-	if e := s.RevokePaid(ctx, "", "re_3"); !errors.Is(e, ErrValidation) {
+	// The first refund, redelivered after the new payment (its provider time
+	// is before the new grant), reverses the earlier payment: charge-2 stays.
+	refundOfCharge1 := s.now().Add(-time.Hour)
+	s.now = func() time.Time { return time.Date(2026, 11, 12, 15, 0, 0, 0, time.UTC) }
+	if e := s.MarkPaid(ctx, "paid", "charge-3"); e != nil {
+		t.Fatal(e)
+	}
+	revokeOK(t, s, "paid", "re_1", refundOfCharge1, false)
+	if v = read(); !v.Eligible || v.ChargeID != "charge-3" {
+		t.Fatalf("a redelivered earlier refund revoked a later payment: %+v", v)
+	}
+	// A refund created after the current grant still revokes.
+	revokeOK(t, s, "paid", "re_3", s.now().Add(time.Minute), true)
+	if _, e := s.RevokePaid(ctx, "", "re_9", time.Time{}); !errors.Is(e, ErrValidation) {
 		t.Fatalf("empty uid: %v", e)
 	}
 	if _, e := s.root().Collection("verification").Doc("corrupt").Set(ctx, map[string]any{"eligible": "yes"}); e != nil {
 		t.Fatal(e)
 	}
-	if e := s.RevokePaid(ctx, "corrupt", "re_4"); e == nil {
+	if _, e := s.RevokePaid(ctx, "corrupt", "re_4", time.Time{}); e == nil {
 		t.Fatal("revoke accepted an unreadable verification record")
 	}
 	// A reserved document ID makes the read fail with a non-not-found error.
-	if e := s.RevokePaid(ctx, "__reserved__", "re_5"); e == nil {
+	if _, e := s.RevokePaid(ctx, "__reserved__", "re_5", time.Time{}); e == nil {
 		t.Fatal("revoke ignored a failed read")
+	}
+}
+
+// revokeOK calls RevokePaid and checks it succeeded and changed (or did not
+// change) the record as expected.
+func revokeOK(t *testing.T, s *Service, uid, refundRef string, refundAt time.Time, wantRevoked bool) {
+	t.Helper()
+	revoked, e := s.RevokePaid(context.Background(), uid, refundRef, refundAt)
+	if e != nil || revoked != wantRevoked {
+		t.Fatalf("RevokePaid(%q, %q) = %v, %v; want revoked=%v", uid, refundRef, revoked, e, wantRevoked)
 	}
 }
