@@ -57,7 +57,11 @@ Logging with severity:
   ERROR. The host reports refunds in one of two modes. When Stripe lists the
   charge's refunds, it sends one event per refund with that refund's own
   amount. When it doesn't (the default since Stripe API 2022-11-15), it sends
-  one charge-level event, only once the charge is fully refunded. Known limit
+  one charge-level event, only once the charge is fully refunded (by its
+  cumulative `amount_refunded`; sneat-go `pkg/payments/payrailhost`
+  `refundSettlements`, since 2ea02ee385, on main from d16d8feab1, 2026-11-27).
+  An older host reported every list-less refund at the full charge amount, so
+  this consumer must not run behind a host before that commit. Known limit
   of the first mode: a charge refunded in parts that add up to the price is
   not revoked. A refund that names the payment it reverses only by time is
   also skipped when it predates the current grant, logged as nothing to
