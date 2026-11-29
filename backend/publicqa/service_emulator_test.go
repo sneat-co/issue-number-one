@@ -467,3 +467,75 @@ func TestMergeIssueMigratesReferencesCountersAndIsResumable(t *testing.T) {
 		t.Fatalf("answer=%+v err=%v", a, e)
 	}
 }
+
+// A full refund withdraws paid verification (storage approval 2026-11-29):
+// eligible=false with revokedAt and revokedRefundRef. The receipt stays, so a
+// redelivered paid event for the same charge cannot grant again; a new charge
+// grants again and clears both fields.
+func TestRevokePaidWithdrawsAndANewPaymentRestores(t *testing.T) {
+	s := emulatorService(t)
+	ctx := context.Background()
+	s.now = func() time.Time { return time.Date(2026, 11, 12, 14, 5, 0, 0, time.UTC) }
+	read := func() paidVerification {
+		t.Helper()
+		d, e := s.root().Collection("verification").Doc("paid").Get(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var v paidVerification
+		if e = d.DataTo(&v); e != nil {
+			t.Fatal(e)
+		}
+		return v
+	}
+	if e := s.RevokePaid(ctx, "never-paid", "re_0"); e != nil {
+		t.Fatalf("revoke without paid verification: %v", e)
+	}
+	if e := s.MarkPaid(ctx, "paid", "charge-1"); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.RevokePaid(ctx, "paid", "re_1"); e != nil {
+		t.Fatal(e)
+	}
+	v := read()
+	if v.Eligible || v.ChargeID != "charge-1" || v.RevokedAt == nil || !v.RevokedAt.Equal(s.now()) || v.RevokedRefundRef != "re_1" {
+		t.Fatalf("after revoke: %+v", v)
+	}
+	if paid, e := s.HasPaid(ctx, "paid"); e != nil || paid {
+		t.Fatalf("HasPaid after revoke = %v, %v", paid, e)
+	}
+	// A redelivered refund keeps the first revocation.
+	if e := s.RevokePaid(ctx, "paid", "re_2"); e != nil {
+		t.Fatal(e)
+	}
+	if v = read(); v.RevokedRefundRef != "re_1" {
+		t.Fatalf("second revoke overwrote the first: %+v", v)
+	}
+	// A redelivered paid event for the refunded charge does not grant again.
+	if e := s.MarkPaid(ctx, "paid", "charge-1"); e != nil {
+		t.Fatal(e)
+	}
+	if paid, _ := s.HasPaid(ctx, "paid"); paid {
+		t.Fatal("a redelivered paid event of the refunded charge granted again")
+	}
+	// A new payment grants again and clears the revocation fields.
+	if e := s.MarkPaid(ctx, "paid", "charge-2"); e != nil {
+		t.Fatal(e)
+	}
+	if v = read(); !v.Eligible || v.ChargeID != "charge-2" || v.RevokedAt != nil || v.RevokedRefundRef != "" {
+		t.Fatalf("after a new payment: %+v", v)
+	}
+	if e := s.RevokePaid(ctx, "", "re_3"); !errors.Is(e, ErrValidation) {
+		t.Fatalf("empty uid: %v", e)
+	}
+	if _, e := s.root().Collection("verification").Doc("corrupt").Set(ctx, map[string]any{"eligible": "yes"}); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.RevokePaid(ctx, "corrupt", "re_4"); e == nil {
+		t.Fatal("revoke accepted an unreadable verification record")
+	}
+	// A reserved document ID makes the read fail with a non-not-found error.
+	if e := s.RevokePaid(ctx, "__reserved__", "re_5"); e == nil {
+		t.Fatal("revoke ignored a failed read")
+	}
+}

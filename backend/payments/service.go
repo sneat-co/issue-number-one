@@ -50,6 +50,10 @@ type Identity interface {
 type EligibilityStore interface {
 	HasPaid(ctx context.Context, userID string) (bool, error)
 	MarkPaid(ctx context.Context, userID, chargeID string) error
+	// RevokePaid withdraws paid verification after a full refund (founder
+	// storage approval 2026-11-29). It is idempotent, and a user with no paid
+	// verification is left as is.
+	RevokePaid(ctx context.Context, userID, refundRef string) error
 }
 
 // Service creates a fixed-price checkout and consumes verified settlements.
@@ -143,7 +147,9 @@ func (s *Service) CreateCheckoutHandler() http.HandlerFunc {
 // granting eligibility. They are stable so operators can search and alert on them.
 const (
 	msgPaidNotApplied          = "issuenumber payments: paid settlement NOT applied, operator review required"
-	msgRefundAcknowledged      = "issuenumber payments: refund acknowledged, eligibility unchanged (refund policy undecided)"
+	msgRefundRevoked           = "issuenumber payments: full refund, paid verification revoked"
+	msgRefundPartialKept       = "issuenumber payments: partial refund is goodwill, paid verification kept"
+	msgRefundNotApplied        = "issuenumber payments: refund not applied"
 	msgFailedAcknowledged      = "issuenumber payments: failed charge acknowledged, nothing to do"
 	msgUnknownKindAcknowledged = "issuenumber payments: unknown settlement kind acknowledged, nothing applied"
 
@@ -175,10 +181,7 @@ func (s *Service) SettlementHandler() payrail.ConfirmHandler {
 		switch event.Kind {
 		case payrail.SettlementPaid:
 		case payrail.SettlementRefunded:
-			// Whether a refund revokes paid eligibility is an open product decision;
-			// until it is made, eligibility is left exactly as it was.
-			logus.Warningf(ctx, "%s: %s", msgRefundAcknowledged, settlementFacts(event))
-			return nil
+			return s.applyRefund(ctx, event)
 		case payrail.SettlementFailed:
 			logus.Infof(ctx, "%s: %s", msgFailedAcknowledged, settlementFacts(event))
 			return nil
@@ -195,9 +198,38 @@ func (s *Service) SettlementHandler() payrail.ConfirmHandler {
 	}
 }
 
+// applyRefund revokes paid verification on a full refund (founder rule
+// 2026-11-14, storage approval 2026-11-29). A partial refund is goodwill and
+// changes nothing. Any full refund of an IssueNumber.one charge revokes, even
+// when the user paid twice; the user can pay again. A refund that fails a
+// check is acknowledged and logged at ERROR. A store error is returned, and
+// so retried.
+func (s *Service) applyRefund(ctx context.Context, event payrail.SettlementEvent) error {
+	if reason := invalidSettlementReason(event, false); reason != "" {
+		logus.Errorf(ctx, "%s: reason=%q %s", msgRefundNotApplied, reason, settlementFacts(event))
+		return nil
+	}
+	if event.Amount < AmountMinorUnits {
+		logus.Warningf(ctx, "%s: %s", msgRefundPartialKept, settlementFacts(event))
+		return nil
+	}
+	if err := s.marker.RevokePaid(ctx, event.Metadata[metadataUserID], event.RefundRef); err != nil {
+		return err
+	}
+	logus.Warningf(ctx, "%s: %s", msgRefundRevoked, settlementFacts(event))
+	return nil
+}
+
 // invalidPaidReason returns why a paid event must not grant eligibility, or ""
 // when it may.
 func invalidPaidReason(event payrail.SettlementEvent) string {
+	return invalidSettlementReason(event, true)
+}
+
+// invalidSettlementReason returns why a settlement event must not change
+// eligibility, or "" when it may. A paid event must carry the exact price; a
+// refund's amount decides only between full and partial.
+func invalidSettlementReason(event payrail.SettlementEvent, exactAmount bool) string {
 	uid := event.Metadata[metadataUserID]
 	payer := event.Metadata[metadataPayerRef]
 	switch {
@@ -207,7 +239,7 @@ func invalidPaidReason(event payrail.SettlementEvent) string {
 		return reasonChargeMissing
 	case event.Consumer != Consumer:
 		return reasonConsumerMismatch
-	case event.Amount != AmountMinorUnits:
+	case exactAmount && event.Amount != AmountMinorUnits:
 		return reasonAmountMismatch
 	case !strings.EqualFold(event.Currency, Currency):
 		return reasonCurrencyMismatch

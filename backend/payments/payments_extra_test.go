@@ -24,6 +24,8 @@ func (m *failingMarker) MarkPaid(context.Context, string, string) error {
 	return m.markPaidErr
 }
 
+func (m *failingMarker) RevokePaid(context.Context, string, string) error { return nil }
+
 type customProvider struct {
 	charge payrail.Charge
 	err    error

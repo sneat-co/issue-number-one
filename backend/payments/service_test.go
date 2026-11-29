@@ -45,10 +45,12 @@ func (p *idempotentProvider) CreateCharge(_ context.Context, request payrail.Cha
 func (*idempotentProvider) RefundCharge(context.Context, string, int64) error { return nil }
 
 type idempotentMarker struct {
-	mu     sync.Mutex
-	grants map[string]string
-	calls  int
-	paid   bool
+	mu        sync.Mutex
+	grants    map[string]string
+	calls     int
+	paid      bool
+	revokes   []string // refund refs passed to RevokePaid, in order
+	revokeErr error
 }
 
 func (m *idempotentMarker) HasPaid(context.Context, string) (bool, error) { return m.paid, nil }
@@ -64,6 +66,19 @@ func (m *idempotentMarker) MarkPaid(_ context.Context, uid, chargeID string) err
 		return errors.New("charge belongs to another user")
 	}
 	m.grants[chargeID] = uid
+	return nil
+}
+
+func (m *idempotentMarker) RevokePaid(_ context.Context, uid, refundRef string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.revokeErr != nil {
+		return m.revokeErr
+	}
+	if uid != testPayerUID {
+		return errors.New("revoke for an unexpected user")
+	}
+	m.revokes = append(m.revokes, refundRef)
 	return nil
 }
 
@@ -268,7 +283,17 @@ func TestSettlementInvalidPaidIsAcknowledgedAndLoggedAtErrorViaLogus(t *testing.
 // A refund is a terminal provider fact the consumer cannot change by retrying.
 // The product has not decided whether a refund revokes paid eligibility, so the
 // handler acknowledges it, leaves eligibility exactly as it was, and records it.
-func TestSettlementRefundIsAcknowledgedRecordedAndChangesNothing(t *testing.T) {
+func refundEvent(amount int64) payrail.SettlementEvent {
+	refund := paidEvent()
+	refund.Kind = payrail.SettlementRefunded
+	refund.RefundRef = "re_1"
+	refund.Amount = amount
+	return refund
+}
+
+// A full refund cancels the service: paid verification is revoked, and a
+// redelivered refund revokes again idempotently (the store keeps the first).
+func TestSettlementFullRefundRevokesPaidVerification(t *testing.T) {
 	marker := &idempotentMarker{}
 	s := newTestService(t, fixedIdentity{uid: "u"}, &payrail.MockProvider{}, marker)
 	handler := s.SettlementHandler()
@@ -276,23 +301,21 @@ func TestSettlementRefundIsAcknowledgedRecordedAndChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	logs := captureLogus(t)
-	refund := paidEvent()
-	refund.Kind = payrail.SettlementRefunded
-	refund.RefundRef = "re_1"
+	refund := refundEvent(AmountMinorUnits)
 	for i := 0; i < 2; i++ { // the provider re-lists every refund on re-delivery
 		if err := handler(context.Background(), refund); err != nil {
 			t.Fatalf("refund must be acknowledged, got err=%v", err)
 		}
 	}
-	if marker.calls != 1 || len(marker.grants) != 1 || marker.grants["ch_1"] != testPayerUID {
-		t.Fatalf("refund changed eligibility: calls=%d grants=%v", marker.calls, marker.grants)
+	if marker.calls != 1 || len(marker.revokes) != 2 || marker.revokes[0] != "re_1" {
+		t.Fatalf("full refund: grants=%d revokes=%v", marker.calls, marker.revokes)
 	}
 	entries := logs()
 	if len(entries) != 2 {
 		t.Fatalf("entries=%v", entries)
 	}
 	for _, entry := range entries {
-		if entry.severity != logus.SeverityWarning || !strings.Contains(entry.message, msgRefundAcknowledged) ||
+		if entry.severity != logus.SeverityWarning || !strings.Contains(entry.message, msgRefundRevoked) ||
 			!strings.Contains(entry.message, `kind="refunded"`) || !strings.Contains(entry.message, `chargeRef="ch_1"`) || !strings.Contains(entry.message, `refundRef="re_1"`) {
 			t.Fatalf("entry=%v", entry)
 		}
@@ -300,19 +323,74 @@ func TestSettlementRefundIsAcknowledgedRecordedAndChangesNothing(t *testing.T) {
 	assertNoUserIdentifiers(t, entries, refund)
 }
 
-func TestSettlementRefundWithoutPriorPaymentGrantsNothing(t *testing.T) {
+// A refund larger than the price (never expected) still counts as full.
+func TestSettlementOverRefundRevokes(t *testing.T) {
+	marker := &idempotentMarker{}
+	s := newTestService(t, fixedIdentity{uid: "u"}, &payrail.MockProvider{}, marker)
+	if err := s.SettlementHandler()(context.Background(), refundEvent(AmountMinorUnits+1)); err != nil {
+		t.Fatal(err)
+	}
+	if len(marker.revokes) != 1 || marker.calls != 0 {
+		t.Fatalf("revokes=%v grants=%d", marker.revokes, marker.calls)
+	}
+}
+
+// A partial refund is goodwill: paid verification stays.
+func TestSettlementPartialRefundKeepsPaidVerification(t *testing.T) {
 	marker := &idempotentMarker{}
 	s := newTestService(t, fixedIdentity{uid: "u"}, &payrail.MockProvider{}, marker)
 	logs := captureLogus(t)
-	refund := paidEvent()
-	refund.Kind = payrail.SettlementRefunded
-	if err := s.SettlementHandler()(context.Background(), refund); err != nil {
-		t.Fatalf("err=%v", err)
+	if err := s.SettlementHandler()(context.Background(), refundEvent(AmountMinorUnits-1)); err != nil {
+		t.Fatal(err)
 	}
-	if marker.calls != 0 {
-		t.Fatalf("refund touched eligibility: calls=%d", marker.calls)
+	if len(marker.revokes) != 0 || marker.calls != 0 {
+		t.Fatalf("partial refund changed eligibility: revokes=%v grants=%d", marker.revokes, marker.calls)
 	}
-	onlyEntry(t, logs())
+	if entry := onlyEntry(t, logs()); entry.severity != logus.SeverityWarning || !strings.Contains(entry.message, msgRefundPartialKept) {
+		t.Fatalf("entry=%v", entry)
+	}
+}
+
+// A refund that fails a check changes nothing and is logged at ERROR.
+func TestSettlementInvalidRefundIsAcknowledgedAndChangesNothing(t *testing.T) {
+	for name, test := range map[string]struct {
+		mutate func(*payrail.SettlementEvent)
+		reason string
+	}{
+		"charge":    {func(e *payrail.SettlementEvent) { e.ChargeRef = "" }, reasonChargeMissing},
+		"consumer":  {func(e *payrail.SettlementEvent) { e.Consumer = "other" }, reasonConsumerMismatch},
+		"currency":  {func(e *payrail.SettlementEvent) { e.Currency = "USD" }, reasonCurrencyMismatch},
+		"test mode": {func(e *payrail.SettlementEvent) { e.Metadata[metadataPaymentMode] = "test" }, reasonModeNotLive},
+		"no payer":  {func(e *payrail.SettlementEvent) { delete(e.Metadata, metadataPayerRef) }, reasonPayerMissing},
+		"payer":     {func(e *payrail.SettlementEvent) { e.Metadata[metadataPayerRef] = "someone-else" }, reasonPayerMismatch},
+	} {
+		t.Run(name, func(t *testing.T) {
+			marker := &idempotentMarker{}
+			s := newTestService(t, fixedIdentity{uid: "u"}, &payrail.MockProvider{}, marker)
+			logs := captureLogus(t)
+			refund := refundEvent(AmountMinorUnits)
+			test.mutate(&refund)
+			if err := s.SettlementHandler()(context.Background(), refund); err != nil {
+				t.Fatalf("err=%v", err)
+			}
+			if len(marker.revokes) != 0 || marker.calls != 0 {
+				t.Fatalf("invalid refund changed eligibility: revokes=%v grants=%d", marker.revokes, marker.calls)
+			}
+			entry := onlyEntry(t, logs())
+			if entry.severity != logus.SeverityError || !strings.Contains(entry.message, msgRefundNotApplied) || !strings.Contains(entry.message, test.reason) {
+				t.Fatalf("entry=%v", entry)
+			}
+		})
+	}
+}
+
+// A store error on revoke is returned, so the provider retries the refund.
+func TestSettlementRevokeStoreErrorIsRetried(t *testing.T) {
+	marker := &idempotentMarker{revokeErr: errors.New("datastore unavailable")}
+	s := newTestService(t, fixedIdentity{uid: "u"}, &payrail.MockProvider{}, marker)
+	if err := s.SettlementHandler()(context.Background(), refundEvent(AmountMinorUnits)); err == nil {
+		t.Fatal("a failed revoke was acknowledged")
+	}
 }
 
 func TestSettlementFailedAndUnknownKindsAreAcknowledged(t *testing.T) {

@@ -104,6 +104,11 @@ type paidVerification struct {
 	Eligible   bool      `firestore:"eligible"`
 	ChargeID   string    `firestore:"chargeId"`
 	VerifiedAt time.Time `firestore:"verifiedAt"`
+	// RevokedAt and RevokedRefundRef record a full refund that withdrew paid
+	// verification (storage approval 2026-11-29). MarkPaid rewrites the whole
+	// record, so a new payment clears both.
+	RevokedAt        *time.Time `firestore:"revokedAt,omitempty"`
+	RevokedRefundRef string     `firestore:"revokedRefundRef,omitempty"`
 }
 
 func (s *Service) HasPaid(ctx context.Context, uid string) (bool, error) {
@@ -162,6 +167,36 @@ func (s *Service) MarkPaid(ctx context.Context, uid, chargeID string) error {
 		now := s.now().UTC()
 		_ = tx.Set(r, map[string]any{"uid": uid, "createdAt": now})
 		return tx.Set(s.root().Collection("verification").Doc(uid), paidVerification{Eligible: true, ChargeID: chargeID, VerifiedAt: now})
+	})
+}
+
+// RevokePaid withdraws paid verification after a full refund. The payment
+// receipt stays, so a redelivered paid event for the same charge cannot grant
+// again; a new payment grants through MarkPaid. It is idempotent: a user with
+// no paid verification, or one already revoked, is left as is.
+func (s *Service) RevokePaid(ctx context.Context, uid, refundRef string) error {
+	if uid == "" {
+		return fmt.Errorf("%w: uid required", ErrValidation)
+	}
+	return s.db.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		ref := s.root().Collection("verification").Doc(uid)
+		d, e := tx.Get(ref)
+		if isNotFound(e) {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		var v paidVerification
+		if e = d.DataTo(&v); e != nil {
+			return e
+		}
+		if !v.Eligible {
+			return nil
+		}
+		now := s.now().UTC()
+		v.Eligible, v.RevokedAt, v.RevokedRefundRef = false, &now, refundRef
+		return tx.Set(ref, v)
 	})
 }
 
