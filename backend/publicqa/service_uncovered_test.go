@@ -741,7 +741,7 @@ func TestService_RemainingUncoveredLines(t *testing.T) {
 
 	// 1. Answer: tx.Get(pref) non-NotFound error -> line 446
 	cUser := Caller{UID: "u-rem-pref-err", PhoneVerified: true}
-	ctxPref := newLineCancelCtx(ctx, "Answer", 437, 442)
+	ctxPref := newLineCancelCtx(ctx, "Answer", 479, 484)
 	_, err := s.Answer(ctxPref, cUser, AnswerRequest{
 		QuestionID:  "q-rem-1",
 		IssueID:     "issue-rem-1",
@@ -773,7 +773,7 @@ func TestService_RemainingUncoveredLines(t *testing.T) {
 
 	// 3. CreateQuestion: tx.Get(slugref) non-NotFound error -> line 700
 	cCreator := Caller{UID: "u-rem-cq-err", PhoneVerified: true}
-	ctxSlug := newLineCancelCtx(ctx, "CreateQuestion", 695, 699)
+	ctxSlug := newLineCancelCtx(ctx, "CreateQuestion", 737, 741)
 	_, err = s.CreateQuestion(ctxSlug, cCreator, CreateQuestionRequest{
 		Title:            "Unique Question Title For Slug Cancel?",
 		Description:      "This is a valid question description with more than 20 characters.",
@@ -787,7 +787,7 @@ func TestService_RemainingUncoveredLines(t *testing.T) {
 
 	// 4. loadTarget: tx.Get(st.aliasRef) non-NotFound error -> line 877
 	cTarget := Caller{UID: "u-rem-lt-err", PhoneVerified: true}
-	ctxAlias := newLineCancelCtx(ctx, "loadTarget", 843, 847)
+	ctxAlias := newLineCancelCtx(ctx, "loadTarget", 885, 889)
 	_, err = s.Answer(ctxAlias, cTarget, AnswerRequest{
 		QuestionID:  "q-rem-1",
 		Title:       "A Suggested Issue Title For Alias Error",

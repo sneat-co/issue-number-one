@@ -104,6 +104,11 @@ type paidVerification struct {
 	Eligible   bool      `firestore:"eligible"`
 	ChargeID   string    `firestore:"chargeId"`
 	VerifiedAt time.Time `firestore:"verifiedAt"`
+	// RevokedAt and RevokedRefundRef record a full refund that withdrew paid
+	// verification (storage approval 2026-11-29). MarkPaid rewrites the whole
+	// record, so a new payment clears both.
+	RevokedAt        *time.Time `firestore:"revokedAt,omitempty"`
+	RevokedRefundRef string     `firestore:"revokedRefundRef,omitempty"`
 }
 
 func (s *Service) HasPaid(ctx context.Context, uid string) (bool, error) {
@@ -163,6 +168,43 @@ func (s *Service) MarkPaid(ctx context.Context, uid, chargeID string) error {
 		_ = tx.Set(r, map[string]any{"uid": uid, "createdAt": now})
 		return tx.Set(s.root().Collection("verification").Doc(uid), paidVerification{Eligible: true, ChargeID: chargeID, VerifiedAt: now})
 	})
+}
+
+// RevokePaid withdraws paid verification after a full refund and reports
+// whether it did. The payment receipt stays, so a redelivered paid event for
+// the same charge cannot grant again; a new payment grants through MarkPaid.
+// It leaves the record as is when the user has no paid verification, when it
+// is already revoked, and when the refund was created before the current
+// grant (refundAt before verifiedAt, at whole seconds: the provider's time has
+// one-second precision), since it then reverses an earlier payment. A zero
+// refundAt is taken as current.
+func (s *Service) RevokePaid(ctx context.Context, uid, refundRef string, refundAt time.Time) (revoked bool, err error) {
+	if uid == "" {
+		return false, fmt.Errorf("%w: uid required", ErrValidation)
+	}
+	err = s.db.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		revoked = false
+		ref := s.root().Collection("verification").Doc(uid)
+		d, e := tx.Get(ref)
+		if isNotFound(e) {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		var v paidVerification
+		if e = d.DataTo(&v); e != nil {
+			return e
+		}
+		if !v.Eligible || !refundAt.IsZero() && refundAt.Before(v.VerifiedAt.Truncate(time.Second)) {
+			return nil
+		}
+		now := s.now().UTC()
+		v.Eligible, v.RevokedAt, v.RevokedRefundRef = false, &now, refundRef
+		revoked = true
+		return tx.Set(ref, v)
+	})
+	return revoked, err
 }
 
 func readPublished[T any](ctx context.Context, c *firestore.CollectionRef, dst *[]T) error {

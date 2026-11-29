@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sneat-co/paymentus/backend/payrail"
 )
@@ -22,6 +23,10 @@ func (m *failingMarker) HasPaid(context.Context, string) (bool, error) {
 
 func (m *failingMarker) MarkPaid(context.Context, string, string) error {
 	return m.markPaidErr
+}
+
+func (m *failingMarker) RevokePaid(context.Context, string, string, time.Time) (bool, error) {
+	return false, nil
 }
 
 type customProvider struct {

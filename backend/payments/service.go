@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sneat-co/paymentus/backend/payrail"
 	"github.com/strongo/logus"
@@ -27,6 +29,10 @@ const (
 	metadataQuestionID  = "questionID"
 	metadataActionID    = "actionID"
 	metadataPaymentMode = "sneatPaymentMode"
+	// metadataSettledAt is the provider event's own creation time (Unix
+	// seconds), identical on every redelivery (sneat-go payrailhost
+	// MetaSettledAt).
+	metadataSettledAt   = "sneatSettledAt"
 	requiredPaymentMode = "live"
 )
 
@@ -50,6 +56,13 @@ type Identity interface {
 type EligibilityStore interface {
 	HasPaid(ctx context.Context, userID string) (bool, error)
 	MarkPaid(ctx context.Context, userID, chargeID string) error
+	// RevokePaid withdraws paid verification after a full refund (founder
+	// storage approval 2026-11-29) and reports whether it changed anything. A
+	// user with no paid verification, one already revoked, and a refund
+	// created before the current grant (refundAt earlier than its
+	// verification, so it reverses an earlier payment) are all left as is. A
+	// zero refundAt is taken as current.
+	RevokePaid(ctx context.Context, userID, refundRef string, refundAt time.Time) (revoked bool, err error)
 }
 
 // Service creates a fixed-price checkout and consumes verified settlements.
@@ -143,7 +156,10 @@ func (s *Service) CreateCheckoutHandler() http.HandlerFunc {
 // granting eligibility. They are stable so operators can search and alert on them.
 const (
 	msgPaidNotApplied          = "issuenumber payments: paid settlement NOT applied, operator review required"
-	msgRefundAcknowledged      = "issuenumber payments: refund acknowledged, eligibility unchanged (refund policy undecided)"
+	msgRefundRevoked           = "issuenumber payments: full refund, paid verification revoked"
+	msgRefundPartialKept       = "issuenumber payments: partial refund is goodwill, paid verification kept"
+	msgRefundNotApplied        = "issuenumber payments: refund not applied"
+	msgRefundNothingToRevoke   = "issuenumber payments: full refund, nothing to revoke (not paid, already revoked, or an earlier payment)"
 	msgFailedAcknowledged      = "issuenumber payments: failed charge acknowledged, nothing to do"
 	msgUnknownKindAcknowledged = "issuenumber payments: unknown settlement kind acknowledged, nothing applied"
 
@@ -163,8 +179,10 @@ const (
 // The host answers the provider with a retry for any returned error. An event
 // that can never become valid by being resent is therefore acknowledged (nil)
 // and logged through logus, which the host ships to Cloud Logging with
-// severity: a refund or failure, an unknown kind, and a paid event that fails a
-// check (ERROR). Nothing is granted for any of them. Every eligibility-store
+// severity: a failed charge, an unknown kind, a partial refund, and a paid or
+// refund event that fails a check (ERROR). Nothing is granted for any of them,
+// and only a full refund revokes paid verification (see applyRefund). Every
+// eligibility-store
 // error is returned and so retried. That covers transient storage failures and
 // also the store's two permanent refusals (a charge ID it cannot key, a receipt
 // already bound to another user); neither is reachable with provider charge IDs
@@ -175,10 +193,7 @@ func (s *Service) SettlementHandler() payrail.ConfirmHandler {
 		switch event.Kind {
 		case payrail.SettlementPaid:
 		case payrail.SettlementRefunded:
-			// Whether a refund revokes paid eligibility is an open product decision;
-			// until it is made, eligibility is left exactly as it was.
-			logus.Warningf(ctx, "%s: %s", msgRefundAcknowledged, settlementFacts(event))
-			return nil
+			return s.applyRefund(ctx, event)
 		case payrail.SettlementFailed:
 			logus.Infof(ctx, "%s: %s", msgFailedAcknowledged, settlementFacts(event))
 			return nil
@@ -195,9 +210,57 @@ func (s *Service) SettlementHandler() payrail.ConfirmHandler {
 	}
 }
 
+// applyRefund revokes paid verification on a full refund (founder rule
+// 2026-11-14, storage approval 2026-11-29). A partial refund is goodwill and
+// changes nothing. Any full refund of an IssueNumber.one charge revokes, even
+// when the user paid twice; the user can pay again. A refund that fails a
+// check is acknowledged and logged at ERROR. A store error is returned, and
+// so retried.
+//
+// Known limit: each event carries one refund's own amount (the host reports
+// a charge-level total only when the provider lists no refunds), so a charge
+// refunded in several parts that add up to the price is not revoked.
+func (s *Service) applyRefund(ctx context.Context, event payrail.SettlementEvent) error {
+	if reason := invalidSettlementReason(event, false); reason != "" {
+		logus.Errorf(ctx, "%s: reason=%q %s", msgRefundNotApplied, reason, settlementFacts(event))
+		return nil
+	}
+	if event.Amount < AmountMinorUnits {
+		logus.Warningf(ctx, "%s: %s", msgRefundPartialKept, settlementFacts(event))
+		return nil
+	}
+	revoked, err := s.marker.RevokePaid(ctx, event.Metadata[metadataUserID], event.RefundRef, refundTime(event))
+	if err != nil {
+		return err
+	}
+	if revoked {
+		logus.Warningf(ctx, "%s: %s", msgRefundRevoked, settlementFacts(event))
+	} else {
+		logus.Infof(ctx, "%s: %s", msgRefundNothingToRevoke, settlementFacts(event))
+	}
+	return nil
+}
+
+// refundTime is the provider's own time for a refund event, or zero when the
+// host did not report one.
+func refundTime(event payrail.SettlementEvent) time.Time {
+	seconds, err := strconv.ParseInt(event.Metadata[metadataSettledAt], 10, 64)
+	if err != nil || seconds <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(seconds, 0).UTC()
+}
+
 // invalidPaidReason returns why a paid event must not grant eligibility, or ""
 // when it may.
 func invalidPaidReason(event payrail.SettlementEvent) string {
+	return invalidSettlementReason(event, true)
+}
+
+// invalidSettlementReason returns why a settlement event must not change
+// eligibility, or "" when it may. A paid event must carry the exact price; a
+// refund's amount decides only between full and partial.
+func invalidSettlementReason(event payrail.SettlementEvent, exactAmount bool) string {
 	uid := event.Metadata[metadataUserID]
 	payer := event.Metadata[metadataPayerRef]
 	switch {
@@ -207,7 +270,7 @@ func invalidPaidReason(event payrail.SettlementEvent) string {
 		return reasonChargeMissing
 	case event.Consumer != Consumer:
 		return reasonConsumerMismatch
-	case event.Amount != AmountMinorUnits:
+	case exactAmount && event.Amount != AmountMinorUnits:
 		return reasonAmountMismatch
 	case !strings.EqualFold(event.Currency, Currency):
 		return reasonCurrencyMismatch

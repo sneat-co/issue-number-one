@@ -47,8 +47,25 @@ Logging with severity:
   cause, then resend the event from the provider dashboard (the handler is
   idempotent by charge ID) or refund the payer. A log-based alert on this
   message is an operations setting for the owner;
-- a `refunded` event logs at WARNING and leaves eligibility unchanged. Whether a
-  refund should revoke paid eligibility is an open product decision;
+- a `refunded` event for the full price (founder rule 2026-11-14, storage
+  approval 2026-11-29) revokes paid verification: `eligible=false` on
+  `verification/{uid}` with `revokedAt` and `revokedRefundRef`, logged as
+  `full refund, paid verification revoked` at WARNING. A refund created before
+  the current grant (an earlier payment), a redelivery, or a user with nothing
+  to revoke logs `nothing to revoke` at INFO. A partial refund logs at WARNING
+  and changes nothing; a refund that fails a check logs `refund not applied` at
+  ERROR. The host reports refunds in one of two modes. When Stripe lists the
+  charge's refunds, it sends one event per refund with that refund's own
+  amount. When it doesn't (the default since Stripe API 2022-11-15), it sends
+  one charge-level event, only once the charge is fully refunded (by its
+  cumulative `amount_refunded`; sneat-go `pkg/payments/payrailhost`
+  `refundSettlements`, since 2ea02ee385, on main from d16d8feab1, 2026-11-27).
+  An older host reported every list-less refund at the full charge amount, so
+  this consumer must not run behind a host before that commit. Known limit
+  of the first mode: a charge refunded in parts that add up to the price is
+  not revoked. A refund that names the payment it reverses only by time is
+  also skipped when it predates the current grant, logged as nothing to
+  revoke;
 - a `failed` event logs at INFO; an unknown kind logs at WARNING.
 
 Logs carry the provider charge and refund references, never user identifiers.
