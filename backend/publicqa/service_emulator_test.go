@@ -532,6 +532,18 @@ func TestRevokePaidWithdrawsAndANewPaymentRestores(t *testing.T) {
 	}
 	// A refund created after the current grant still revokes.
 	revokeOK(t, s, "paid", "re_3", s.now().Add(time.Minute), true)
+	// Without a provider time the refund is taken as current.
+	if e := s.MarkPaid(ctx, "paid", "charge-4"); e != nil {
+		t.Fatal(e)
+	}
+	revokeOK(t, s, "paid", "re_6", time.Time{}, true)
+	// Provider times have whole seconds: a refund in the same second as a
+	// grant made at .7 of it is current, not earlier.
+	s.now = func() time.Time { return time.Date(2026, 11, 12, 16, 0, 0, 700_000_000, time.UTC) }
+	if e := s.MarkPaid(ctx, "paid", "charge-5"); e != nil {
+		t.Fatal(e)
+	}
+	revokeOK(t, s, "paid", "re_7", time.Date(2026, 11, 12, 16, 0, 0, 0, time.UTC), true)
 	if _, e := s.RevokePaid(ctx, "", "re_9", time.Time{}); !errors.Is(e, ErrValidation) {
 		t.Fatalf("empty uid: %v", e)
 	}

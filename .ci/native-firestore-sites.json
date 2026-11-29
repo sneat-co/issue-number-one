@@ -76,7 +76,7 @@
         {
           "file": "backend/publicqa/service_emulator_test.go",
           "import": "cloud.google.com/go/firestore",
-          "sha256": "e692cfd3b5805ad47775ac4def0a12c8b2bb1e0072c42e95a659dc0a22707060",
+          "sha256": "5ae2fa763f989fba78e140fa17971eb488f6c08578db39972745ffe74ae603c9",
           "class": "test-only",
           "owner": "sneat-co/issue-number-one/backend",
           "rationale": "Test-only SDK types, fixtures or emulator operations. This classification does not claim emulator execution; file changes require manifest consistency and separate review.",
@@ -86,7 +86,7 @@
         {
           "file": "backend/publicqa/service_uncovered_test.go",
           "import": "cloud.google.com/go/firestore",
-          "sha256": "a7fd077ef73f2ecebf4839f6e76f7cad2dafb177605f1fe3db5914cde81a957e",
+          "sha256": "b16fdccd7bffc41e4a17e105f77a01b5de97acf4e8926df377f7f87b1c712850",
           "class": "test-only",
           "owner": "sneat-co/issue-number-one/backend",
           "rationale": "Test-only SDK types, fixtures or emulator operations. This classification does not claim emulator execution; file changes require manifest consistency and separate review.",

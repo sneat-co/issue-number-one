@@ -54,10 +54,14 @@ Logging with severity:
   the current grant (an earlier payment), a redelivery, or a user with nothing
   to revoke logs `nothing to revoke` at INFO. A partial refund logs at WARNING
   and changes nothing; a refund that fails a check logs `refund not applied` at
-  ERROR. Known limit: a charge refunded in parts that add up to the price is
-  not revoked, because each event carries one refund's amount. To revoke such
-  a user, refund the remainder or resend the last refund once the host reports
-  the charge's cumulative total;
+  ERROR. The host reports refunds in one of two modes. When Stripe lists the
+  charge's refunds, it sends one event per refund with that refund's own
+  amount. When it doesn't (the default since Stripe API 2022-11-15), it sends
+  one charge-level event, only once the charge is fully refunded. Known limit
+  of the first mode: a charge refunded in parts that add up to the price is
+  not revoked. A refund that names the payment it reverses only by time is
+  also skipped when it predates the current grant, logged as nothing to
+  revoke;
 - a `failed` event logs at INFO; an unknown kind logs at WARNING.
 
 Logs carry the provider charge and refund references, never user identifiers.
