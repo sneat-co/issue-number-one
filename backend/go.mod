@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	cloud.google.com/go/firestore v1.29.2
-	cloud.google.com/go/translate v1.20.1
+	cloud.google.com/go/translate v1.20.2
 	github.com/sneat-co/paymentus/backend v0.70.1
 	github.com/strongo/logus v0.4.9
 	golang.org/x/text v0.44.0
