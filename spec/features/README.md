@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/features-index-specification
+format: https://specscore.org/features-index-specification
 ---
 
 # IssueNumber.one Features
@@ -93,3 +93,6 @@ graph LR
 - Should `assignee` and `deadline` (surfaced on the landing page) be part of `issue` core or a separate `issue/assignment` sub-feature?
 - Should progress tracking (the progress bar surfaced on the landing page) be its own sub-feature of `issue`?
 - Does `permissions` belong at the top level or nested under `organization`?
+
+---
+*This document follows the https://specscore.org/features-index-specification*
