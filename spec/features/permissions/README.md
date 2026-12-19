@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Conceptual
 ---
 
 # Feature: Permissions
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/permissions?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/permissions?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/permissions?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/permissions?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/permissions?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/permissions?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/permissions?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/permissions?op=request-change) |
 **Status:** Conceptual
 **Source Ideas:** —
 
@@ -146,3 +146,6 @@ Not defined yet.
 - Should there be a "guest" or "observer" role that can read a team without being able to raise or vote?
 - Should permissions support per-team overrides of the defaults, or are the defaults inviolable?
 - Acceptance criteria not yet defined for this feature.
+
+---
+*This document follows the https://specscore.org/feature-specification*

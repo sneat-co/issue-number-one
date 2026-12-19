@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Conceptual
 ---
 
 # Feature: Issue Visibility
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/issue/visibility?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/issue/visibility?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/issue/visibility?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/issue/visibility?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/issue/visibility?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/issue/visibility?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/issue/visibility?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-co/issue-number-one/spec/features/issue/visibility?op=request-change) |
 **Status:** Conceptual
 **Source Ideas:** —
 
@@ -109,3 +109,6 @@ Not defined yet.
 - Should an issue's prior appearances at higher scopes remain visible as immutable ranking history after it stops being the child #1?
 - Can a parent scope also contain directly raised issues, or only #1 issues supplied by its children?
 - Acceptance criteria not yet defined for this feature.
+
+---
+*This document follows the https://specscore.org/feature-specification*
