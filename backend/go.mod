@@ -3,12 +3,12 @@ module github.com/sneat-co/issue-number-one/backend
 go 1.27.0
 
 require (
-	cloud.google.com/go/firestore v1.29.2
-	cloud.google.com/go/translate v1.20.2
+	cloud.google.com/go/firestore v1.30.0
+	cloud.google.com/go/translate v1.21.0
 	github.com/sneat-co/paymentus/backend v0.70.1
 	github.com/strongo/logus v0.4.11
 	golang.org/x/text v0.45.0
-	google.golang.org/api v0.318.0
+	google.golang.org/api v0.319.0
 	google.golang.org/grpc v1.86.0
 )
 
