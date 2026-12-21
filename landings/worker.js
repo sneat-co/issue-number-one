@@ -1,11 +1,10 @@
 import { serveQA } from './qa/serve.js';
 // IssueNumber.one landing worker.
 //
-// wrangler.jsonc `assets.run_worker_first` is true so every request, including
-// www.issuenumber.one, reaches this Worker. www is 301'd to the apex host.
-// Apex paths below are handled here; every other apex path falls through to
-// static assets (see landings/public/_redirects and _headers for the app-shell
-// rewrites, their noindex/no-store headers and the /index.html redirect):
+// wrangler.jsonc `assets.run_worker_first` sends ONLY these paths here; every
+// other path is a free static asset (see landings/public/_redirects and
+// _headers for the app-shell rewrites, their noindex/no-store headers and the
+// /index.html redirect):
 //
 //   POST /waitlist  -> validate an email, store {email, ts, source, plan} in KV,
 //                      return a small JSON body for the inline thank-you state.
@@ -14,7 +13,8 @@ import { serveQA } from './qa/serve.js';
 //                   -> server-rendered public Q&A from the backend (qa/serve.js),
 //                      except /questions/new and ?preview=1, which get the app
 //                      shell (a query condition _redirects cannot express).
-//   anything else   -> the static assets (env.ASSETS).
+//   anything else   -> the static assets (env.ASSETS); reached only by
+//                      non-navigation asset misses.
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -80,20 +80,9 @@ async function serveAppShell(request, env, url) {
   return new Response(shell.body, { status: shell.status, headers });
 }
 
-function apexRedirect(url) {
-  if (url.hostname !== 'www.issuenumber.one') return null;
-  const destination = new URL(url.href);
-  destination.protocol = 'https:';
-  destination.hostname = 'issuenumber.one';
-  destination.port = '';
-  return Response.redirect(destination.toString(), 301);
-}
-
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const redirect = apexRedirect(url);
-    if (redirect) return redirect;
 
     if (url.pathname === '/waitlist') {
       if (request.method === 'POST') return handleWaitlist(request, env);

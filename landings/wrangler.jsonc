@@ -3,20 +3,29 @@
   "name": "issuenumberone",
   "compatibility_date": "2026-06-23",
   "workers_dev": true,
-  // worker.js runs first on every request so www.issuenumber.one can 301 to
-  // https://issuenumber.one before static assets are served. Apex requests then
-  // continue to the existing handlers, or fall through to ASSETS (which still
-  // applies public/_redirects and public/_headers):
+  // Static Astro landing + Angular app shell, with code only where it is
+  // needed. run_worker_first lists the ONLY paths that invoke worker.js; every
+  // other request is a free static asset (rewrites/headers in public/_redirects
+  // and public/_headers). Why each path needs code:
   //   /waitlist                 POST writes the signup to KV.
   //   /, /issues, /issues/*     server-rendered from the live public Q&A API.
   //   /questions, /questions/*  server-rendered question pages; /questions/new
   //                             and ?preview=1 get the app shell (query match).
   //   /sitemap.xml              built from the live catalog.
+  // not_found_handling is set so navigation misses never invoke the Worker.
   "main": "worker.js",
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": true,
+    "run_worker_first": [
+      "/waitlist",
+      "/",
+      "/issues",
+      "/issues/*",
+      "/questions",
+      "/questions/*",
+      "/sitemap.xml"
+    ],
     "not_found_handling": "404-page"
   },
   "vars": {

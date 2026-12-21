@@ -177,7 +177,7 @@ test('country county and city paths nest independently of category membership', 
   );
   assert.ok(sitemap(c).includes('/about/tech-stack/'));
 });
-test('generated user question canonicals omit an empty trailing question mark', () => {
+test('generated user question canonicals preserve founder-required trailing question mark', () => {
   const html = page({
     title: 'A question?',
     description: 'Question description',
@@ -186,15 +186,14 @@ test('generated user question canonicals omit an empty trailing question mark', 
   });
   assert.ok(
     html.includes(
-      'rel="canonical" href="https://issuenumber.one/questions/a-question"',
+      'rel="canonical" href="https://issuenumber.one/questions/a-question?"',
     ),
   );
   assert.ok(
     html.includes(
-      'property="og:url" content="https://issuenumber.one/questions/a-question"',
+      'property="og:url" content="https://issuenumber.one/questions/a-question?"',
     ),
   );
-  assert.ok(!html.includes('https://issuenumber.one/questions/a-question?"'));
 });
 
 test('translated questions use lang canonical and expose language alternatives', () => {
@@ -302,7 +301,55 @@ test('hreflang en and x-default match the clean English canonical on both langua
     ),
   );
 });
-test('sitemap URLs never end with an empty trailing question mark', () => {
+test('user-created question hreflang matches the founder-required English canonical', () => {
+  const community = {
+    id: 'community-1',
+    slug: 'which-country',
+    title: 'Which country concerns you most?',
+    description: 'A public country-choice priority question.',
+    publication: 'published',
+    indexable: true,
+    availableLanguages: ['en', 'ru'],
+  };
+  const english = questionPage(
+    { ...catalog, questions: [...catalog.questions, community] },
+    undefined,
+    {
+      question: community,
+      issues,
+      totalRespondents: 6,
+      languageCode: 'en',
+    },
+  );
+  const russian = questionPage(
+    { ...catalog, questions: [...catalog.questions, community] },
+    undefined,
+    {
+      question: community,
+      issues,
+      totalRespondents: 6,
+      languageCode: 'ru',
+      languageRespondents: 2,
+    },
+  );
+  const canonical = 'https://issuenumber.one/questions/which-country?';
+  for (const html of [english, russian]) {
+    assert.ok(html.includes(`hreflang="en" href="${canonical}"`));
+    assert.ok(html.includes(`hreflang="x-default" href="${canonical}"`));
+    assert.ok(
+      html.includes(
+        'hreflang="ru" href="https://issuenumber.one/questions/which-country?lang=ru"',
+      ),
+    );
+  }
+  assert.ok(english.includes(`rel="canonical" href="${canonical}"`));
+  assert.ok(
+    russian.includes(
+      'rel="canonical" href="https://issuenumber.one/questions/which-country?lang=ru"',
+    ),
+  );
+});
+test('sitemap keeps founder-required question marks and omits them from issue URLs', () => {
   const xml = sitemap({
     ...catalog,
     questions: [
@@ -318,11 +365,13 @@ test('sitemap URLs never end with an empty trailing question mark', () => {
   });
   assert.ok(
     xml.includes(
-      '<loc>https://issuenumber.one/questions/country-government-actions</loc>',
+      '<loc>https://issuenumber.one/questions/country-government-actions?</loc>',
     ),
   );
-  assert.ok(!xml.includes('country-government-actions?'));
-  assert.ok(!/<loc>[^<]*\?<\/loc>/.test(xml));
+  assert.ok(
+    xml.includes('<loc>https://issuenumber.one/issues/country/ireland</loc>'),
+  );
+  assert.ok(!xml.includes('/issues/country/ireland?'));
   const canonical = page({
     title: 'Which government actions concern you most?',
     description: 'Question description',
@@ -331,12 +380,16 @@ test('sitemap URLs never end with an empty trailing question mark', () => {
   });
   assert.ok(
     canonical.includes(
-      'rel="canonical" href="https://issuenumber.one/questions/country-government-actions"',
+      'rel="canonical" href="https://issuenumber.one/questions/country-government-actions?"',
     ),
   );
   assert.equal(
-    seoUrl('/questions/country-government-actions?'),
-    'https://issuenumber.one/questions/country-government-actions',
+    seoUrl('/questions/country-government-actions'),
+    'https://issuenumber.one/questions/country-government-actions?',
+  );
+  assert.equal(
+    seoUrl('/issues/country/ireland'),
+    'https://issuenumber.one/issues/country/ireland',
   );
 });
 test('sitemap trusts reviewed indexability without requiring seed-only concept ids', () => {

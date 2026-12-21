@@ -71,6 +71,16 @@ test('serves translated community question from the public backend', async (t) =
   assert.ok(html.includes('Какая страна'));
   assert.ok(html.includes('/questions/which-country?lang=ru'));
   assert.ok(html.includes('<html lang="ru">'));
+  assert.ok(
+    html.includes(
+      'hreflang="en" href="https://issuenumber.one/questions/which-country?"',
+    ),
+  );
+  assert.ok(
+    html.includes(
+      'hreflang="x-default" href="https://issuenumber.one/questions/which-country?"',
+    ),
+  );
 });
 
 test('passes language through for a scoped question page', async (t) => {

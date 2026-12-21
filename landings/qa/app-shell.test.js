@@ -45,7 +45,7 @@ test('routes app-shell paths statically and only dynamic paths to the Worker', a
     for (const file of ['_redirects', '_headers', 'robots.txt'])
       await copyFile(join(landings, 'public', file), join(dir, 'assets', file));
     const assets = await realAssetsConfig();
-    assert.equal(assets.run_worker_first, true);
+    assert.ok(Array.isArray(assets.run_worker_first));
     assert.notEqual(assets.not_found_handling, 'none');
     await writeFile(
       join(dir, 'wrangler.json'),
@@ -130,22 +130,6 @@ test('routes app-shell paths statically and only dynamic paths to the Worker', a
     const waitlist = await worker.fetch('/waitlist');
     assert.equal(waitlist.status, 405);
     assert.equal((await waitlist.json()).error, 'method_not_allowed');
-
-    for (const path of [
-      'https://www.issuenumber.one/',
-      'https://www.issuenumber.one/issues/country/ireland?lang=ru',
-      'https://www.issuenumber.one/for-work/?utm_source=test',
-    ]) {
-      const response = await worker.fetch(path, { redirect: 'manual' });
-      assert.equal(response.status, 301, path);
-      const location = new URL(response.headers.get('location'));
-      const requested = new URL(path);
-      assert.equal(location.protocol, 'https:');
-      assert.equal(location.hostname, 'issuenumber.one');
-      assert.equal(location.pathname, requested.pathname);
-      assert.equal(location.search, requested.search);
-      await response.arrayBuffer();
-    }
   } finally {
     await worker?.stop();
     await rm(dir, { recursive: true, force: true });
