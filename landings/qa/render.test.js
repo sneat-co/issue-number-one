@@ -53,6 +53,9 @@ test('question HTML has crawlable weighted ranking with truthful real counts', (
   });
   assert.equal((html.match(/<h1>/g) || []).length, 1);
   assert.ok(html.includes('<title>What is the top issue in Ireland?'));
+  assert.equal(html.match(/gtag\/js\?id=G-8KQNZE50GY/g)?.length, 1);
+  assert.equal(html.match(/gtag\("config", "G-8KQNZE50GY"/g)?.length, 1);
+  assert.ok(!html.includes('send_page_view'));
   assert.ok(
     html.includes(
       'rel="canonical" href="https://issuenumber.one/issues/country/ireland"',
