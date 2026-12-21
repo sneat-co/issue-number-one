@@ -61,6 +61,20 @@ export const isPublished = (item) =>
 export const isIndexable = (item) =>
   isPublished(item) && item.indexable === true;
 const link = (href, text) => `<a href="${e(href)}">${e(text)}</a>`;
+// `/issues/` SEO URLs never carry an empty trailing `?`. User-created
+// `/questions/{slug}` URLs keep the founder-required empty `?` delimiter on
+// canonical, hreflang, Open Graph and sitemap entries.
+export function seoPath(path = '/') {
+  return path.endsWith('?') ? path.slice(0, -1) : path;
+}
+export function seoUrl(path, language = 'en') {
+  const clean = seoPath(path);
+  if (language && language !== 'en')
+    return `${ORIGIN}${clean}?lang=${encodeURIComponent(language)}`;
+  return clean.startsWith('/questions/')
+    ? `${ORIGIN}${clean}?`
+    : `${ORIGIN}${clean}`;
+}
 function basePage({
   title,
   description,
@@ -71,16 +85,7 @@ function basePage({
   items = [],
   language = 'en',
 }) {
-  const languageQuery =
-    language === 'en' ? '' : `lang=${encodeURIComponent(language)}`;
-  const canonical =
-    ORIGIN +
-    path +
-    (languageQuery
-      ? `?${languageQuery}`
-      : path.startsWith('/questions/') && !path.endsWith('?')
-        ? '?'
-        : '');
+  const canonical = seoUrl(path, language);
   const structured = [
     {
       '@context': 'https://schema.org',
@@ -115,17 +120,25 @@ function basePage({
 
 export function page(props) {
   const language = props.language || 'en';
-  const alternates = (props.availableLanguages || [])
+  const languages = props.availableLanguages || [];
+  const englishUrl = seoUrl(props.path, 'en');
+  const alternates = languages
     .map(
       (code) =>
         `<link rel="alternate" hreflang="${e(code)}" href="${e(
-          `${ORIGIN}${props.path}${code === 'en' ? '?' : `?lang=${encodeURIComponent(code)}`}`,
+          seoUrl(props.path, code),
         )}">`,
     )
     .join('');
+  const xDefault = languages.length
+    ? `<link rel="alternate" hreflang="x-default" href="${e(englishUrl)}">`
+    : '';
   return basePage(props)
     .replace('<html lang="en">', `<html lang="${e(language)}">`)
-    .replace('<meta name="robots"', `${alternates}<meta name="robots"`);
+    .replace(
+      '<meta name="robots"',
+      `${alternates}${xDefault}<meta name="robots"`,
+    );
 }
 
 export function discovery(catalog, path = '/') {

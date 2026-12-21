@@ -109,7 +109,10 @@ test('routes app-shell paths statically and only dynamic paths to the Worker', a
 
     const techStack = await worker.fetch('/about/tech-stack/');
     assert.equal(techStack.status, 200);
-    assert.match(await techStack.text(), /<title>IssueNumber\.one tech stack<\/title>/);
+    assert.match(
+      await techStack.text(),
+      /<title>IssueNumber\.one tech stack<\/title>/,
+    );
 
     // Server-rendered paths reach the Worker (503 because the API is down).
     for (const path of [
