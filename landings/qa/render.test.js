@@ -9,6 +9,7 @@ import {
   questionPath,
   sitemap,
   escapeHTML,
+  seoUrl,
 } from './render.js';
 const cat = {
   id: 'country',
@@ -173,7 +174,7 @@ test('country county and city paths nest independently of category membership', 
   );
   assert.ok(sitemap(c).includes('/about/tech-stack/'));
 });
-test('generated user question canonicals preserve founder-required trailing question mark', () => {
+test('generated user question canonicals omit an empty trailing question mark', () => {
   const html = page({
     title: 'A question?',
     description: 'Question description',
@@ -182,14 +183,15 @@ test('generated user question canonicals preserve founder-required trailing ques
   });
   assert.ok(
     html.includes(
-      'rel="canonical" href="https://issuenumber.one/questions/a-question?"',
+      'rel="canonical" href="https://issuenumber.one/questions/a-question"',
     ),
   );
   assert.ok(
     html.includes(
-      'property="og:url" content="https://issuenumber.one/questions/a-question?"',
+      'property="og:url" content="https://issuenumber.one/questions/a-question"',
     ),
   );
+  assert.ok(!html.includes('https://issuenumber.one/questions/a-question?"'));
 });
 
 test('translated questions use lang canonical and expose language alternatives', () => {
@@ -206,8 +208,27 @@ test('translated questions use lang canonical and expose language alternatives',
     ),
   );
   assert.ok(translated.includes('<html lang="ru">'));
-  assert.ok(translated.includes('hreflang="en"'));
-  assert.ok(translated.includes('hreflang="ru"'));
+  assert.ok(
+    translated.includes(
+      'hreflang="en" href="https://issuenumber.one/issues/country/ireland"',
+    ),
+  );
+  assert.ok(
+    translated.includes(
+      'hreflang="ru" href="https://issuenumber.one/issues/country/ireland?lang=ru"',
+    ),
+  );
+  assert.ok(
+    translated.includes(
+      'hreflang="x-default" href="https://issuenumber.one/issues/country/ireland"',
+    ),
+  );
+  assert.ok(!translated.includes('ireland?"'));
+  assert.ok(
+    !translated.includes(
+      'hreflang="en" href="https://issuenumber.one/issues/country/ireland?"',
+    ),
+  );
   assert.ok(
     translated.includes('6</strong> people have answered across all languages'),
   );
@@ -240,6 +261,81 @@ test('community discovery only lists published user-created questions', () => {
   assert.ok(!html.includes('PRIVATE DRAFT'));
   assert.ok(html.includes('/questions/new'));
 });
+test('hreflang en and x-default match the clean English canonical on both language views', () => {
+  const english = questionPage(catalog, cat, {
+    question: { ...q, availableLanguages: ['en', 'ru', 'de'] },
+    issues,
+    totalRespondents: 6,
+    languageCode: 'en',
+  });
+  const russian = questionPage(catalog, cat, {
+    question: { ...q, availableLanguages: ['en', 'ru', 'de'] },
+    issues,
+    totalRespondents: 6,
+    languageCode: 'ru',
+    languageRespondents: 2,
+  });
+  const clean = 'https://issuenumber.one/issues/country/ireland';
+  for (const html of [english, russian]) {
+    assert.ok(html.includes(`hreflang="en" href="${clean}"`));
+    assert.ok(html.includes(`hreflang="x-default" href="${clean}"`));
+    assert.ok(
+      html.includes(
+        'hreflang="ru" href="https://issuenumber.one/issues/country/ireland?lang=ru"',
+      ),
+    );
+    assert.ok(
+      html.includes(
+        'hreflang="de" href="https://issuenumber.one/issues/country/ireland?lang=de"',
+      ),
+    );
+    assert.ok(!html.includes(`${clean}?"`));
+    assert.ok(!html.includes('hreflang="en" href="' + clean + '?"'));
+  }
+  assert.ok(english.includes(`rel="canonical" href="${clean}"`));
+  assert.ok(
+    russian.includes(
+      'rel="canonical" href="https://issuenumber.one/issues/country/ireland?lang=ru"',
+    ),
+  );
+});
+test('sitemap URLs never end with an empty trailing question mark', () => {
+  const xml = sitemap({
+    ...catalog,
+    questions: [
+      q,
+      {
+        id: 'community-1',
+        slug: 'country-government-actions',
+        title: 'Which government actions concern you most?',
+        publication: 'published',
+        indexable: true,
+      },
+    ],
+  });
+  assert.ok(
+    xml.includes(
+      '<loc>https://issuenumber.one/questions/country-government-actions</loc>',
+    ),
+  );
+  assert.ok(!xml.includes('country-government-actions?'));
+  assert.ok(!/<loc>[^<]*\?<\/loc>/.test(xml));
+  const canonical = page({
+    title: 'Which government actions concern you most?',
+    description: 'Question description',
+    path: '/questions/country-government-actions',
+    body: '<h1>Question</h1>',
+  });
+  assert.ok(
+    canonical.includes(
+      'rel="canonical" href="https://issuenumber.one/questions/country-government-actions"',
+    ),
+  );
+  assert.equal(
+    seoUrl('/questions/country-government-actions?'),
+    'https://issuenumber.one/questions/country-government-actions',
+  );
+});
 test('sitemap trusts reviewed indexability without requiring seed-only concept ids', () => {
   const reviewed = {
     ...q,
@@ -249,6 +345,42 @@ test('sitemap trusts reviewed indexability without requiring seed-only concept i
   };
   const xml = sitemap({ ...catalog, questions: [reviewed] });
   assert.ok(xml.includes('/issues/country/reviewed-custom'));
+});
+test('county and city category index pages stay in the sitemap', () => {
+  const county = {
+    ...cat,
+    id: 'county',
+    slug: 'county',
+    parentCategoryId: 'country',
+  };
+  const city = { ...cat, id: 'city', slug: 'city', parentCategoryId: 'county' };
+  const countyQuestion = {
+    ...q,
+    id: 'lk',
+    slug: 'limerick',
+    categoryId: 'county',
+    scope: { id: 'IE-LK', parentId: 'IE' },
+  };
+  const cityQuestion = {
+    ...q,
+    id: 'limerick-city',
+    slug: 'limerick',
+    categoryId: 'city',
+    scope: { id: 'IE-LK-LIMERICK', parentId: 'IE-LK' },
+  };
+  const xml = sitemap({
+    ...catalog,
+    categories: [cat, county, city],
+    questions: [q, countyQuestion, cityQuestion],
+  });
+  assert.ok(
+    xml.includes('<loc>https://issuenumber.one/issues/country/county</loc>'),
+  );
+  assert.ok(
+    xml.includes(
+      '<loc>https://issuenumber.one/issues/country/county/city</loc>',
+    ),
+  );
 });
 test('escaping prevents user text breaking attributes or structured script', () => {
   assert.equal(escapeHTML('<"&'), '&lt;&quot;&amp;');

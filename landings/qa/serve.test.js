@@ -106,6 +106,62 @@ test('passes language through for a scoped question page', async (t) => {
   assert.ok(html.includes('Какая проблема'));
   assert.ok(html.includes('/issues/country/ireland?lang=ru'));
   assert.ok(html.includes('<html lang="ru">'));
+  assert.ok(
+    html.includes(
+      'hreflang="en" href="https://issuenumber.one/issues/country/ireland"',
+    ),
+  );
+  assert.ok(
+    html.includes(
+      'hreflang="x-default" href="https://issuenumber.one/issues/country/ireland"',
+    ),
+  );
+  assert.ok(!html.includes('ireland?"'));
+});
+
+test('English question pages emit reciprocal hreflang without a trailing question mark', async (t) => {
+  const previousFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = previousFetch;
+  });
+  globalThis.fetch = async (request) => {
+    const url = new URL(request instanceof Request ? request.url : request);
+    if (url.pathname.endsWith('/catalog')) return Response.json(catalog);
+    return Response.json({
+      question: catalog.questions[1],
+      issues: [],
+      totalRespondents: 0,
+      languageCode: 'en',
+      languageRespondents: 0,
+    });
+  };
+  const response = await serveQA(
+    new Request('https://issuenumber.one/issues/country/ireland'),
+    { ISSUENUMBER_API_ORIGIN: 'https://api.example' },
+  );
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.ok(
+    html.includes(
+      'rel="canonical" href="https://issuenumber.one/issues/country/ireland"',
+    ),
+  );
+  assert.ok(
+    html.includes(
+      'hreflang="en" href="https://issuenumber.one/issues/country/ireland"',
+    ),
+  );
+  assert.ok(
+    html.includes(
+      'hreflang="ru" href="https://issuenumber.one/issues/country/ireland?lang=ru"',
+    ),
+  );
+  assert.ok(
+    html.includes(
+      'hreflang="x-default" href="https://issuenumber.one/issues/country/ireland"',
+    ),
+  );
+  assert.ok(!html.includes('ireland?"'));
 });
 
 test('leaves question creation and owner preview to the authenticated app', async () => {

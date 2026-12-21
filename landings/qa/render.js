@@ -60,6 +60,17 @@ export const isPublished = (item) =>
 export const isIndexable = (item) =>
   isPublished(item) && item.indexable === true;
 const link = (href, text) => `<a href="${e(href)}">${e(text)}</a>`;
+// SEO URLs never carry an empty trailing `?`. Visible product links may still
+// use `/questions/{slug}?`; canonical, hreflang, Open Graph and sitemap omit it.
+export function seoPath(path = '/') {
+  return path.endsWith('?') ? path.slice(0, -1) : path;
+}
+export function seoUrl(path, language = 'en') {
+  const clean = seoPath(path);
+  return language && language !== 'en'
+    ? `${ORIGIN}${clean}?lang=${encodeURIComponent(language)}`
+    : `${ORIGIN}${clean}`;
+}
 function basePage({
   title,
   description,
@@ -70,16 +81,7 @@ function basePage({
   items = [],
   language = 'en',
 }) {
-  const languageQuery =
-    language === 'en' ? '' : `lang=${encodeURIComponent(language)}`;
-  const canonical =
-    ORIGIN +
-    path +
-    (languageQuery
-      ? `?${languageQuery}`
-      : path.startsWith('/questions/') && !path.endsWith('?')
-        ? '?'
-        : '');
+  const canonical = seoUrl(path, language);
   const structured = [
     {
       '@context': 'https://schema.org',
@@ -114,17 +116,25 @@ function basePage({
 
 export function page(props) {
   const language = props.language || 'en';
-  const alternates = (props.availableLanguages || [])
+  const languages = props.availableLanguages || [];
+  const englishUrl = seoUrl(props.path, 'en');
+  const alternates = languages
     .map(
       (code) =>
         `<link rel="alternate" hreflang="${e(code)}" href="${e(
-          `${ORIGIN}${props.path}${code === 'en' ? '?' : `?lang=${encodeURIComponent(code)}`}`,
+          seoUrl(props.path, code),
         )}">`,
     )
     .join('');
+  const xDefault = languages.length
+    ? `<link rel="alternate" hreflang="x-default" href="${e(englishUrl)}">`
+    : '';
   return basePage(props)
     .replace('<html lang="en">', `<html lang="${e(language)}">`)
-    .replace('<meta name="robots"', `${alternates}<meta name="robots"`);
+    .replace(
+      '<meta name="robots"',
+      `${alternates}${xDefault}<meta name="robots"`,
+    );
 }
 
 export function discovery(catalog, path = '/') {
@@ -149,7 +159,7 @@ export function questionsPage(catalog) {
     path: '/questions',
     items: questions.map((question) => ({
       title: question.title,
-      path: `/questions/${question.slug}?`,
+      path: `/questions/${question.slug}`,
     })),
     body: `<section class="hero"><p class="eyebrow">Community questions</p><h1>What should be #1?</h1><p>Every question asks people to choose one current priority. Answers can come from a trusted entity list, custom choices, or free suggestions.</p><a class="button" href="/questions/new">Ask a question</a></section><section><h2>Published questions</h2>${questions.length ? `<ul class="ranking">${questions.map((question) => `<li>${link(`/questions/${question.slug}?`, question.title)}</li>`).join('')}</ul>` : '<p>No community questions are published yet.</p>'}</section>`,
   });
@@ -336,7 +346,7 @@ export function sitemap(catalog) {
   paths.push(
     ...catalog.questions
       .filter((q) => !q.categoryId && isIndexable(q))
-      .map((q) => '/questions/' + q.slug + '?'),
+      .map((q) => '/questions/' + q.slug),
   );
   for (const category of catalog.categories.filter(isIndexable)) {
     const children = catalog.questions.filter(
@@ -348,5 +358,5 @@ export function sitemap(catalog) {
         ...children.map((q) => questionPath(category, q, catalog)),
       );
   }
-  return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${paths.map((p) => `<url><loc>${ORIGIN}${e(p)}</loc></url>`).join('')}</urlset>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${paths.map((p) => `<url><loc>${ORIGIN}${e(seoPath(p))}</loc></url>`).join('')}</urlset>`;
 }
